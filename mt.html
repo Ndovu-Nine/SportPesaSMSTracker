@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Martingale Tracker</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f4f5f7;
+      margin: 0;
+      padding: 0;
+      color: #333;
+    }
+    header {
+      background: #0d6efd;
+      color: white;
+      text-align: center;
+      padding: 1rem;
+      font-size: 1.5rem;
+    }
+    main {
+      max-width: 750px;
+      margin: 2rem auto;
+      background: white;
+      border-radius: 8px;
+      padding: 2rem;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    input, select, button {
+      padding: 0.5rem;
+      font-size: 1rem;
+      margin: 0.3rem 0;
+    }
+    button {
+      background: #0d6efd;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover { background: #0b5ed7; }
+    .flex { display: flex; flex-wrap: wrap; gap: 1rem; }
+    .stats {
+      background: #eef;
+      padding: 1rem;
+      border-radius: 6px;
+      margin-top: 1rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1rem;
+    }
+    th, td {
+      border-bottom: 1px solid #ddd;
+      padding: 0.5rem;
+      text-align: center;
+    }
+    th { background: #f0f0f0; }
+    .alert { color: green; font-weight: bold; margin-top: 1rem; }
+    .suggestion { color: #0d6efd; font-weight: bold; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <header>🎯 Martingale Tracker (Daily 5% Target)</header>
+
+  <main>
+    <!-- Account Selection -->
+    <div id="account-section">
+      <h3>Select or Create Account</h3>
+      <input type="text" id="account-name" placeholder="Enter account name or number" />
+      <button onclick="loadAccount()">Load Account</button>
+      <div id="account-list"></div>
+    </div>
+
+    <!-- Tracker Section -->
+    <div id="tracker-section" style="display:none;">
+      <h3 id="account-title"></h3>
+
+      <div class="flex">
+        <div>
+          <label>Current Balance:</label><br/>
+          <input type="number" id="balance" />
+        </div>
+        <div>
+          <label>Odds:</label><br/>
+          <input type="number" id="odds" step="0.01" />
+        </div>
+        <div>
+          <label>Bet Amount:</label><br/>
+          <input type="number" id="bet-amount" step="1" />
+        </div>
+        <div>
+          <label>Outcome:</label><br/>
+          <select id="outcome">
+            <option value="">Select</option>
+            <option value="win">Win</option>
+            <option value="lose">Lose</option>
+          </select>
+        </div>
+      </div>
+
+      <button onclick="recordBet()">Record Bet</button>
+      <button onclick="resetAccount()" style="background:#dc3545;">Reset Account</button>
+
+      <div id="suggestion" class="suggestion"></div>
+      <div id="alert" class="alert"></div>
+
+      <div class="stats">
+        <h4>Stats</h4>
+        <p id="stats-info"></p>
+      </div>
+
+      <table id="history-table">
+        <thead>
+          <tr>
+            <th>#</th><th>Odds</th><th>Stake</th><th>Outcome</th><th>P/L</th><th>Balance</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const TARGET_PERCENT = 0.05;
+    let account = null;
+    let data = {};
+
+    // --- STORAGE MANAGEMENT ---
+    function loadAll() {
+      const saved = localStorage.getItem("martingale_accounts");
+      data = saved ? JSON.parse(saved) : {};
+      renderAccountList();
+    }
+
+    function saveAll() {
+      localStorage.setItem("martingale_accounts", JSON.stringify(data));
+    }
+
+    function renderAccountList() {
+      const listDiv = document.getElementById("account-list");
+      const accounts = Object.keys(data);
+      if (accounts.length === 0) {
+        listDiv.innerHTML = "<p>No saved accounts yet.</p>";
+        return;
+      }
+      listDiv.innerHTML = "<h4>Existing Accounts:</h4>" +
+        accounts.map(a => `<button onclick="openAccount('${a}')">${a}</button>`).join(" ");
+    }
+
+    function loadAccount() {
+      const name = document.getElementById("account-name").value.trim();
+      if (!name) return alert("Please enter an account name or number.");
+      if (!data[name]) {
+        data[name] = {
+          initialBalance: 0,
+          balance: 0,
+          cumulativeLoss: 0,
+          history: [],
+          created: new Date().toISOString(),
+          lastDate: new Date().toDateString(),
+          targetReachedToday: false
+        };
+      }
+      saveAll();
+      openAccount(name);
+    }
+
+    function openAccount(name) {
+      account = name;
+      document.getElementById("account-section").style.display = "none";
+      document.getElementById("tracker-section").style.display = "block";
+      document.getElementById("account-title").textContent = `Account: ${account}`;
+      updateUI();
+    }
+
+    // --- CORE LOGIC ---
+    function recordBet() {
+      const acc = data[account];
+      const odds = parseFloat(document.getElementById("odds").value);
+      const outcome = document.getElementById("outcome").value;
+      let betAmount = parseFloat(document.getElementById("bet-amount").value);
+      const balanceInput = parseFloat(document.getElementById("balance").value);
+
+      if (isNaN(odds) || !outcome) {
+        alert("Please enter odds, bet amount, and outcome.");
+        return;
+      }
+
+      // Initialize account if needed
+      if (!acc.initialBalance || acc.initialBalance === 0) {
+        acc.initialBalance = balanceInput;
+        acc.balance = balanceInput;
+      } else {
+        acc.balance = balanceInput;
+      }
+
+      const targetProfit = acc.initialBalance * TARGET_PERCENT;
+      // Auto-calc stake if not provided
+      if (isNaN(betAmount) || betAmount <= 0) {
+        betAmount = (acc.cumulativeLoss + targetProfit) / (odds - 1);
+      }
+      betAmount = Math.ceil(betAmount);
+
+      // Compute results
+      let netProfit;
+      if (outcome === "win") {
+        const profit = betAmount * (odds - 1);
+        netProfit = profit - acc.cumulativeLoss;
+        acc.balance += profit;
+        acc.cumulativeLoss = 0;
+      } else {
+        acc.balance -= betAmount;
+        netProfit = -betAmount;
+        acc.cumulativeLoss += betAmount;
+      }
+
+      acc.history.push({
+        odds,
+        stake: betAmount,
+        outcome: outcome.toUpperCase(),
+        net_profit: netProfit.toFixed(2),
+        balance: acc.balance.toFixed(2)
+      });
+
+      saveAll();
+      updateUI();
+
+      // Suggest next bet if last was a loss
+      const suggestionDiv = document.getElementById("suggestion");
+      if (outcome === "lose") {
+        const nextStake = Math.ceil((acc.cumulativeLoss + targetProfit) / (odds - 1));
+        suggestionDiv.textContent = `💡 Suggested next stake after loss: ${nextStake}`;
+      } else {
+        suggestionDiv.textContent = "";
+      }
+    }
+
+    function updateUI() {
+      const acc = data[account];
+      const today = new Date().toDateString();
+      if (acc.lastDate !== today) {
+        acc.lastDate = today;
+        acc.targetReachedToday = false;
+        saveAll();
+      }
+
+      document.getElementById("balance").value = acc.balance || acc.initialBalance || 0;
+
+      // Stats
+      const totalBets = acc.history.length;
+      const wins = acc.history.filter(h => h.outcome === "WIN").length;
+      const winRate = totalBets ? ((wins / totalBets) * 100).toFixed(2) : 0;
+      const totalProfit = (acc.balance - acc.initialBalance).toFixed(2);
+      const totalPercent = acc.initialBalance > 0 ? ((acc.balance - acc.initialBalance) / acc.initialBalance * 100).toFixed(2) : 0;
+
+      document.getElementById("stats-info").innerHTML = `
+        Bets: ${totalBets} | Win Rate: ${winRate}%<br>
+        Profit/Loss: ${totalProfit} | Total % Gain: ${totalPercent}%
+      `;
+
+      const tbody = document.querySelector("#history-table tbody");
+      tbody.innerHTML = acc.history.map((h, i) => `
+        <tr>
+          <td>${i+1}</td>
+          <td>${h.odds}</td>
+          <td>${h.stake}</td>
+          <td>${h.outcome}</td>
+          <td>${h.net_profit}</td>
+          <td>${h.balance}</td>
+        </tr>
+      `).join("");
+
+      // Daily 5% target alert
+      const alertDiv = document.getElementById("alert");
+      const targetProfit = acc.initialBalance * TARGET_PERCENT;
+      const currentProfit = acc.balance - acc.initialBalance;
+      if (!acc.targetReachedToday && currentProfit >= targetProfit && acc.initialBalance > 0) {
+        alertDiv.textContent = "🎉 Daily 5% target reached!";
+        acc.targetReachedToday = true;
+        saveAll();
+      } else {
+        alertDiv.textContent = "";
+      }
+    }
+
+    function resetAccount() {
+      if (!confirm("Are you sure you want to reset this account?")) return;
+      data[account] = {
+        initialBalance: 0,
+        balance: 0,
+        cumulativeLoss: 0,
+        history: [],
+        created: new Date().toISOString(),
+        lastDate: new Date().toDateString(),
+        targetReachedToday: false
+      };
+      saveAll();
+      updateUI();
+      document.getElementById("suggestion").textContent = "";
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>
